@@ -1,31 +1,28 @@
-# quant-data-sdk
+# Point-in-time panel SDK over prices and fundamentals
 
-Point-in-time-correct join layer over
-[marketdata-lakehouse](https://github.com/narasimhamungi/marketdata-lakehouse) (prices) and
-[pit-fundamentals-store](https://github.com/narasimhamungi/pit-fundamentals-store) (fundamentals),
-for quant factor research — part of an applied finance/analytics portfolio.
+A point-in-time query layer that joins two independently owned databases into one panel for factor research: reconciled prices from [marketdata-lakehouse](https://github.com/narasimhamungi/marketdata-lakehouse) and bitemporal SEC fundamentals from [pit-fundamentals-store](https://github.com/narasimhamungi/pit-fundamentals-store). Each system is correct on its own; the seams between them are where look-ahead bias and silent mis-joins hide. A backtest that sees a restated figure before it was filed, or joins a quarterly figure where it meant the annual one, gives a confidently wrong answer with no error raised.
 
-## Problem
+[![One-page overview](docs/overview.png)](docs/overview.pdf)
 
-Quant factor research needs fundamentals and prices joined *as of a
-specific historical instant*, not as they look today. Two independently
-owned systems, each internally correct, don't automatically compose into
-a correct joint query — the seams between them are exactly where
-look-ahead bias and silent misjoins hide.
+## What it found
 
-## Why it matters
+- **Point-in-time correctness depends on more than the data model.**
+  End-date-only period selection and an identity key that is not
+  temporally stable both return plausible, wrong numbers without an
+  error.
+- **Real filings carry cases clean fixtures don't.** Same-instant XBRL
+  tag duplicates, a TTM context that looks like a fiscal year by
+  duration, and a bank's noncontrolling-interest reporting ambiguity all
+  come from real filings for real companies.
+- **Coverage of a new case is what tests an assumption.** Each new
+  company (a second, a different fiscal calendar, a financial-sector
+  filer) exercised assumptions the earlier ones could not.
 
-A backtest that can "see" a restated financial figure before it was
-actually filed, or that silently joins a company's quarterly figure
-where it meant the annual one, produces a confidently wrong result — the
-kind of error that survives code review and only surfaces once real
-capital is behind it.
-
-## What was built
+## What is in it
 
 A point-in-time-correct SDK that joins a bitemporal SEC fundamentals
 store and a multi-source reconciled market-data lakehouse into a single
-queryable panel — resolving tickers to SEC identifiers from SEC's live
+queryable panel, resolving tickers to SEC identifiers from SEC's live
 ticker map, batching multi-security fundamentals queries into a fixed
 number of database round trips regardless of universe size, and
 discovering each company's own fiscal reporting periods without manual
@@ -38,9 +35,9 @@ querying), SEC EDGAR (`company_tickers.json`, XBRL company-facts via
 pit-fundamentals-store), reconciled yfinance/Tiingo price data via
 marketdata-lakehouse, `requests`, `python-dotenv`.
 
-## Methodology
+## How it works
 
-Two independent database connections, zero cross-repo Python imports —
+Two independent database connections, zero cross-repo Python imports ,
 each upstream system is treated as a database this SDK queries, not a
 library it depends on, so all three repos stand alone. Every capability
 was validated against real data: a real historical earnings
@@ -70,44 +67,12 @@ Each rule closes a specific way a point-in-time join goes silently wrong.
    collapse same-instant XBRL alias duplicates into one version and keep
    instant facts unique under `UNIQUE NULLS NOT DISTINCT`.
 
-## Key findings
-
-- **Point-in-time correctness depends on more than the data model.**
-  End-date-only period selection and an identity key that is not
-  temporally stable both return plausible, wrong numbers without an
-  error.
-- **Real filings carry cases clean fixtures don't.** Same-instant XBRL
-  tag duplicates, a TTM context that looks like a fiscal year by
-  duration, and a bank's noncontrolling-interest reporting ambiguity all
-  come from real filings for real companies.
-- **Coverage of a new case is what tests an assumption.** Each new
-  company (a second, a different fiscal calendar, a financial-sector
-  filer) exercised assumptions the earlier ones could not.
-
-## Insight demonstrated
-
-Correctness in point-in-time financial systems can't be asserted from a
-clean data model — it has to be proven against real filings, real
-restatements, and real edge cases, because the failure modes (silent
-look-ahead bias, silently wrong period selection) don't announce
-themselves the way a crash does.
-
-## Employer takeaway
-
-Demonstrates designing, building, and validating a correctness-critical
-data system spanning multiple independently owned sources — the same
-discipline required for point-in-time factor libraries, backtesting
-infrastructure, and any pipeline where "it ran without error" isn't
-evidence that it's right.
-
----
-
 ## Status (technical detail)
 
 **Live-validated: fundamentals, price, the join between them, and
 automatic fiscal-period discovery.**
-`get_panel()` resolves a set of tickers — via SEC's ticker map, not a
-hardcoded one — to `net_income`, `stockholders_equity`, and `adj_close`
+`get_panel()` resolves a set of tickers, via SEC's ticker map, not a
+hardcoded one, to `net_income`, `stockholders_equity`, and `adj_close`
 as of any instant. Fundamentals are batched (two database round trips
 regardless of universe size); price is one query per ticker.
 
@@ -144,7 +109,7 @@ scripts/
 ├── multi_ticker_panel_demo.py        # multi-ticker crosswalk + batch proof
 ├── seed_historical_dim_security.py   # one-off: non-destructive AAPL/MSFT dim_security backfill
 ├── period_discovery_check.py         # check for discover_annual_period()
-└── ticker_generalization_check.py    # CLI: python ... TICKER [YYYY-MM-DD] — run against AMZN, JPM
+└── ticker_generalization_check.py    # CLI: python ... TICKER [YYYY-MM-DD], run against AMZN, JPM
 tests/
 ├── fixtures/         # marketdata.sql, fundamentals.sql: both upstream schemas plus a few seeded rows
 ├── test_fixture_db.py  # 13 tests on the correctness rules against two seeded Postgres databases (run in CI)
@@ -156,12 +121,12 @@ tests/
 - **Crosswalk is current-mapping-only.** A ticker that's ever been
   reassigned or renamed won't resolve correctly to a historical identity.
 - **Price resolution matches on ticker alone, not a temporally scoped
-  identity** — a direct consequence of correctness rule 3.
+  identity**, a direct consequence of correctness rule 3.
 - **Price side is not batched**, unlike fundamentals.
 - **`stockholders_equity` doesn't mean the same thing for every
   company.** pit-fundamentals-store's concept mapping canonicalizes two
-  different XBRL tags — `StockholdersEquity` (excludes noncontrolling
-  interests) and the NCI-inclusive variant — to one canonical concept.
+  different XBRL tags, `StockholdersEquity` (excludes noncontrolling
+  interests) and the NCI-inclusive variant, to one canonical concept.
   Invisible for AAPL/MSFT/AMZN; real for JPM, where the figures differ
   by ~$4.5bn for the same fiscal year, and JPM's own filing history
   isn't consistent about which tag it uses. The query layer correctly
@@ -169,7 +134,7 @@ tests/
   instant; the fix belongs in pit-fundamentals-store's `mapping.py`.
 - **Validated at n=2 tickers for batching, n=4 for auto-discovery**
   (AAPL, MSFT, AMZN, JPM).
-- **AAPL/MSFT price history is a narrow, deliberate exception** — the
+- **AAPL/MSFT price history is a narrow, deliberate exception**, the
   rest of the ~500-ticker universe in marketdata-lakehouse starts at
   2019.
 - **CI runs on fixtures, not the full data.** GitHub Actions starts two
@@ -177,7 +142,7 @@ tests/
   restatement plus fixture rows for each rule) and runs 13 tests on every
   push; the live-data tests in `test_panel.py` stay opt-in.
 
-## Setup
+## Run it
 
 ```bash
 cp .env.example .env
@@ -186,6 +151,7 @@ pip install -e ".[test]"
 python scripts/aapl_pit_demo.py
 python scripts/multi_ticker_panel_demo.py
 python scripts/period_discovery_check.py
+python scripts/build_overview.py      # the one-page overview in docs/
 RUN_DB_INTEGRATION=1 pytest -q
 ```
 
@@ -194,6 +160,6 @@ The fixture tests run against two databases seeded from `tests/fixtures/`
 
 ## Related repositories
 
-1. [marketdata-lakehouse](https://github.com/narasimhamungi/marketdata-lakehouse) — multi-source market data and reconciliation.
-2. [pit-fundamentals-store](https://github.com/narasimhamungi/pit-fundamentals-store) — point-in-time fundamentals and restatement integrity.
-3. **quant-data-sdk** — this repo.
+1. [marketdata-lakehouse](https://github.com/narasimhamungi/marketdata-lakehouse), multi-source market data and reconciliation.
+2. [pit-fundamentals-store](https://github.com/narasimhamungi/pit-fundamentals-store), point-in-time fundamentals and restatement integrity.
+3. **quant-data-sdk**, this repo.
